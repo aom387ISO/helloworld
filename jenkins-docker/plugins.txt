@@ -1,0 +1,7 @@
+git
+github
+workflow-aggregator
+junit
+cobertura
+warnings-ng
+performance
