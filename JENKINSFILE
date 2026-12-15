@@ -46,11 +46,11 @@ pipeline {
                             nohup flask run > flask.log 2>&1 &
                             nohup java -jar /opt/wiremock/wiremock-standalone.jar --port 9090 --root-dir test/wiremock > wiremock.log 2>&1 &
                             for i in $(seq 1 20); do
-                                curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/health > /dev/null && break
+                                curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/mappings > /dev/null && break
                                 sleep 1
                             done
                             curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
-                            curl -sf http://localhost:9090/__admin/health > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
+                            curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
                             export PYTHONPATH=$WORKSPACE
                             pytest --junitxml=result-rest.xml test/rest
                         '''
