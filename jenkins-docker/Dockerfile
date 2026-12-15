@@ -4,7 +4,7 @@ USER root
 
 # Herramientas que necesita el pipeline: git, Python3 + módulos de testing, y JMeter.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git python3 python3-pip wget && \
+    apt-get install -y --no-install-recommends git python3 python3-pip wget curl && \
     pip3 install --no-cache-dir --break-system-packages pytest flask flake8 bandit coverage && \
     rm -rf /var/lib/apt/lists/*
 

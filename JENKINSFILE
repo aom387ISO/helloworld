@@ -42,7 +42,10 @@ pipeline {
                             export FLASK_ENV=development
                             nohup flask run > flask.log 2>&1 &
                             nohup java -jar /opt/wiremock/wiremock-standalone.jar --port 9090 --root-dir test/wiremock > wiremock.log 2>&1 &
-                            sleep 5
+                            for i in $(seq 1 20); do
+                                curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/health > /dev/null && break
+                                sleep 1
+                            done
                             export PYTHONPATH=$WORKSPACE
                             pytest --junitxml=result-rest.xml test/rest
                         '''
