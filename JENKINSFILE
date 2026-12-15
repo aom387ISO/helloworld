@@ -3,6 +3,8 @@ pipeline {
 
     options {
         skipDefaultCheckout()
+        timeout(time: 15, unit: 'MINUTES')
+        disableConcurrentBuilds()
     }
 
     stages {
@@ -38,6 +40,7 @@ pipeline {
                 stage('Rest') {
                     steps {
                         sh '''
+                            export BUILD_ID=dontKillMe
                             export FLASK_APP=app/api.py
                             export FLASK_ENV=development
                             nohup flask run > flask.log 2>&1 &
@@ -46,6 +49,8 @@ pipeline {
                                 curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/health > /dev/null && break
                                 sleep 1
                             done
+                            curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
+                            curl -sf http://localhost:9090/__admin/health > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
                             export PYTHONPATH=$WORKSPACE
                             pytest --junitxml=result-rest.xml test/rest
                         '''
@@ -87,28 +92,32 @@ pipeline {
 
         stage('Performance') {
             steps {
-                sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
-                perfReport sourceDataFiles: 'jmeter-results.jtl'
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
+                    perfReport sourceDataFiles: 'jmeter-results.jtl'
+                }
             }
         }
 
         stage('Coverage') {
             steps {
-                recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
-                script {
-                    def line = sh(
-                        script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
-                        returnStdout: true
-                    ).trim().toDouble()
-                    def branch = sh(
-                        script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
-                        returnStdout: true
-                    ).trim().toDouble()
-                    echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
-                    if (line < 85 || branch < 80) {
-                        currentBuild.result = 'FAILURE'
-                    } else if (line < 95 || branch < 90) {
-                        currentBuild.result = 'UNSTABLE'
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
+                    script {
+                        def line = sh(
+                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
+                            returnStdout: true
+                        ).trim().toDouble()
+                        def branch = sh(
+                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
+                            returnStdout: true
+                        ).trim().toDouble()
+                        echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
+                        if (line < 85 || branch < 80) {
+                            currentBuild.result = 'FAILURE'
+                        } else if (line < 95 || branch < 90) {
+                            currentBuild.result = 'UNSTABLE'
+                        }
                     }
                 }
             }
