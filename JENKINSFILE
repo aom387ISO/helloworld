@@ -64,9 +64,9 @@ pipeline {
 
                 stage('Security Test') {
                     steps {
-                        sh 'bandit -r app -f json -o bandit.json || true'
+                        sh 'bandit -r app -f sarif -o bandit.sarif || true'
                         recordIssues(
-                            tools: [bandit(pattern: 'bandit.json')],
+                            tools: [sarif(pattern: 'bandit.sarif')],
                             qualityGates: [
                                 [threshold: 2, type: 'TOTAL', unstable: true],
                                 [threshold: 4, type: 'TOTAL', unstable: false]
