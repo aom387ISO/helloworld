@@ -91,10 +91,23 @@ pipeline {
 
         stage('Coverage') {
             steps {
-                cobertura coberturaReportFile: 'coverage.xml',
-                          lineCoverageTargets: '95, 85, 0',
-                          conditionalCoverageTargets: '90, 80, 0',
-                          onlyStable: false
+                recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
+                script {
+                    def line = sh(
+                        script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
+                        returnStdout: true
+                    ).trim().toDouble()
+                    def branch = sh(
+                        script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
+                        returnStdout: true
+                    ).trim().toDouble()
+                    echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
+                    if (line < 85 || branch < 80) {
+                        currentBuild.result = 'FAILURE'
+                    } else if (line < 95 || branch < 90) {
+                        currentBuild.result = 'UNSTABLE'
+                    }
+                }
             }
         }
 
