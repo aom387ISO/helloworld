@@ -64,14 +64,19 @@ pipeline {
 
                 stage('Security Test') {
                     steps {
-                        sh 'bandit -r app -f sarif -o bandit.sarif || true'
-                        recordIssues(
-                            tools: [sarif(pattern: 'bandit.sarif')],
-                            qualityGates: [
-                                [threshold: 2, type: 'TOTAL', unstable: true],
-                                [threshold: 4, type: 'TOTAL', unstable: false]
-                            ]
-                        )
+                        sh 'bandit -r app -f json -o bandit.json --exit-zero'
+                        script {
+                            def count = sh(
+                                script: "python3 -c \"import json; print(len(json.load(open('bandit.json'))['results']))\"",
+                                returnStdout: true
+                            ).trim().toInteger()
+                            echo "Bandit encontró ${count} hallazgo(s)"
+                            if (count >= 4) {
+                                currentBuild.result = 'FAILURE'
+                            } else if (count >= 2) {
+                                currentBuild.result = 'UNSTABLE'
+                            }
+                        }
                     }
                 }
             }
@@ -88,7 +93,8 @@ pipeline {
             steps {
                 cobertura coberturaReportFile: 'coverage.xml',
                           lineCoverageTargets: '95, 85, 0',
-                          conditionalCoverageTargets: '90, 80, 0'
+                          conditionalCoverageTargets: '90, 80, 0',
+                          onlyStable: false
             }
         }
 
