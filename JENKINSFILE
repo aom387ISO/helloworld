@@ -72,7 +72,25 @@ pipeline {
 
                 stage('Security Test') {
                     steps {
-                        sh 'bandit -r app -f json -o bandit.json --exit-zero'
+                        sh '''
+                            bandit -r app -f json -o bandit.json --exit-zero
+                            python3 - <<'PY'
+import json
+import xml.etree.ElementTree as ET
+
+with open('bandit.json') as f:
+    results = json.load(f).get('results', [])
+
+suite = ET.Element('testsuite', name='security.bandit', tests=str(len(results) + 1), failures=str(len(results)))
+ET.SubElement(suite, 'testcase', classname='bandit', name='scan_ok')
+for i, r in enumerate(results):
+    tc = ET.SubElement(suite, 'testcase', classname='bandit', name='{}_{}'.format(r.get('test_id', 'B000'), i))
+    failure = ET.SubElement(tc, 'failure', message=r.get('issue_text', '')[:200])
+    failure.text = '{}:{} - {}'.format(r.get('filename'), r.get('line_number'), r.get('issue_text'))
+
+ET.ElementTree(suite).write('result-security.xml', xml_declaration=True, encoding='UTF-8')
+PY
+                        '''
                         script {
                             def count = sh(
                                 script: "python3 -c \"import json; print(len(json.load(open('bandit.json'))['results']))\"",
