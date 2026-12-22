@@ -27,14 +27,11 @@ pipeline {
             agent {
                 label 'agente-1 || agente-2'
             }
-            steps {
-                unstash 'source'
-                sh 'ls -la'
-            }
             parallel {
 
                 stage('Unit') {
                     steps {
+                        unstash 'source'
                         catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                             sh '''
                                 export PYTHONPATH=$WORKSPACE
@@ -47,6 +44,7 @@ pipeline {
 
                 stage('Rest') {
                     steps {
+                        unstash 'source'
                         sh '''
                             export BUILD_ID=dontKillMe
                             export FLASK_APP=app/api.py
@@ -67,6 +65,7 @@ pipeline {
 
                 stage('Static') {
                     steps {
+                        unstash 'source'
                         sh 'flake8 --exit-zero app > flake8.log'
                         recordIssues(
                             tools: [flake8(pattern: 'flake8.log')],
@@ -80,6 +79,7 @@ pipeline {
 
                 stage('Security Test') {
                     steps {
+                        unstash 'source'
                         sh '''
                             bandit -r app -f json -o bandit.json --exit-zero
                             python3 - <<'PY'
