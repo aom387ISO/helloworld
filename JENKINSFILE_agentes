@@ -1,0 +1,174 @@
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        timeout(time: 15, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        stage('Get Code') {
+            steps {
+                checkout scm
+                stash name: 'source', useDefaultExcludes: false
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo 'Eyyyy, esto es Python. No hay que compilar nada!!!'
+                echo "${WORKSPACE}"
+                sh 'ls -la'
+            }
+        }
+
+        stage('Tests') {
+            agent {
+                label 'agente-1 || agente-2'
+            }
+            steps {
+                unstash 'source'
+                sh 'ls -la'
+            }
+            parallel {
+
+                stage('Unit') {
+                    steps {
+                        catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                            sh '''
+                                export PYTHONPATH=$WORKSPACE
+                                coverage run --branch -m pytest --junitxml=result-unit.xml test/unit
+                                coverage xml -o coverage.xml
+                            '''
+                        }
+                    }
+                }
+
+                stage('Rest') {
+                    steps {
+                        sh '''
+                            export BUILD_ID=dontKillMe
+                            export FLASK_APP=app/api.py
+                            export FLASK_ENV=development
+                            nohup flask run > flask.log 2>&1 &
+                            nohup java -jar /opt/wiremock/wiremock-standalone.jar --port 9090 --root-dir test/wiremock > wiremock.log 2>&1 &
+                            for i in $(seq 1 20); do
+                                curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/mappings > /dev/null && break
+                                sleep 1
+                            done
+                            curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
+                            curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
+                            export PYTHONPATH=$WORKSPACE
+                            pytest --junitxml=result-rest.xml test/rest
+                        '''
+                    }
+                }
+
+                stage('Static') {
+                    steps {
+                        sh 'flake8 --exit-zero app > flake8.log'
+                        recordIssues(
+                            tools: [flake8(pattern: 'flake8.log')],
+                            qualityGates: [
+                                [threshold: 8, type: 'TOTAL', unstable: true],
+                                [threshold: 10, type: 'TOTAL', unstable: false]
+                            ]
+                        )
+                    }
+                }
+
+                stage('Security Test') {
+                    steps {
+                        sh '''
+                            bandit -r app -f json -o bandit.json --exit-zero
+                            python3 - <<'PY'
+import json
+import xml.etree.ElementTree as ET
+
+with open('bandit.json') as f:
+    results = json.load(f).get('results', [])
+
+suite = ET.Element('testsuite', name='security.bandit', tests=str(len(results) + 1), failures=str(len(results)))
+ET.SubElement(suite, 'testcase', classname='bandit', name='scan_ok')
+for i, r in enumerate(results):
+    tc = ET.SubElement(suite, 'testcase', classname='bandit', name='{}_{}'.format(r.get('test_id', 'B000'), i))
+    failure = ET.SubElement(tc, 'failure', message=r.get('issue_text', '')[:200])
+    failure.text = '{}:{} - {}'.format(r.get('filename'), r.get('line_number'), r.get('issue_text'))
+
+ET.ElementTree(suite).write('result-security.xml', xml_declaration=True, encoding='UTF-8')
+PY
+                        '''
+                        script {
+                            def count = sh(
+                                script: "python3 -c \"import json; print(len(json.load(open('bandit.json'))['results']))\"",
+                                returnStdout: true
+                            ).trim().toInteger()
+                            echo "Bandit encontró ${count} hallazgo(s)"
+                            if (count >= 4) {
+                                currentBuild.result = 'FAILURE'
+                            } else if (count >= 2) {
+                                currentBuild.result = 'UNSTABLE'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Performance') {
+            agent {
+                label 'agente-1 || agente-2'
+            }
+
+            steps {
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
+                    perfReport sourceDataFiles: 'jmeter-results.jtl'
+                }
+            }
+        }
+
+        stage('Coverage') {
+            agent {
+                label 'agente-1 || agente-2'
+            }
+            steps {
+                unstash 'source'
+                sh 'ls -la'
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
+                    script {
+                        def line = sh(
+                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
+                            returnStdout: true
+                        ).trim().toDouble()
+                        def branch = sh(
+                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
+                            returnStdout: true
+                        ).trim().toDouble()
+                        echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
+                        if (line < 85 || branch < 80) {
+                            currentBuild.result = 'FAILURE'
+                        } else if (line < 95 || branch < 90) {
+                            currentBuild.result = 'UNSTABLE'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage ('Results') {
+            steps {
+                junit 'result*.xml'
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'pkill -f "flask run" || true'
+            sh 'pkill -f wiremock-standalone.jar || true'
+        }
+    }
+}

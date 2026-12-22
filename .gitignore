@@ -1,3 +1,6 @@
 result.xml
 __pycache__
 .pytest_cache
+
+agente-1/
+agente-2/
