@@ -40,10 +40,10 @@ pipeline {
                         }
                     }
                 }
-
+                // Rest (y Performance) deben ir en agent { label 'built-in' } porque Flask, WireMock y JMeter solo están instalados dentro del contenedor Docker del principal.
                 stage('Rest') {
                     agent {
-                        label 'agente-1 || agente-2'
+                        label 'built-in'
                     }
                     steps {
                         unstash 'source'
