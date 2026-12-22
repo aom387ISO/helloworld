@@ -24,12 +24,11 @@ pipeline {
         }
 
         stage('Tests') {
-            agent {
-                label 'agente-1 || agente-2'
-            }
             parallel {
-
                 stage('Unit') {
+                    agent {
+                        label 'agente-1 || agente-2'
+                    }
                     steps {
                         unstash 'source'
                         catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
@@ -43,6 +42,9 @@ pipeline {
                 }
 
                 stage('Rest') {
+                    agent {
+                        label 'agente-1 || agente-2'
+                    }
                     steps {
                         unstash 'source'
                         sh '''
@@ -64,6 +66,9 @@ pipeline {
                 }
 
                 stage('Static') {
+                    agent {
+                        label 'agente-1 || agente-2'
+                    }
                     steps {
                         unstash 'source'
                         sh 'flake8 --exit-zero app > flake8.log'
@@ -78,6 +83,9 @@ pipeline {
                 }
 
                 stage('Security Test') {
+                    agent {
+                        label 'agente-1 || agente-2'
+                    }
                     steps {
                         unstash 'source'
                         sh '''
