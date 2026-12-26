@@ -11,7 +11,7 @@ pipeline {
         stage('Get Code') {
             steps {
                 checkout scm
-                stash name: 'source', useDefaultExcludes: false
+                stash name: 'source', includes: '**/*', excludes: '.git/**'
             }
         }
 

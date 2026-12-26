@@ -8,5 +8,33 @@ services:
     volumes:
       - jenkins_home:/var/jenkins_home
 
+  agente-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: agente-1
+    environment:
+      JENKINS_URL: "http://jenkins:8080/"
+      JENKINS_AGENT_NAME: "agente-1"
+      JENKINS_SECRET: "bf32889073ef0c4f482871d6315e5484e008bc9b09e3b5dd4e26b5905ebb8e50"
+      JENKINS_AGENT_WORKDIR: "/home/jenkins/agent"
+      JENKINS_WEB_SOCKET: "true"
+    depends_on:
+      - jenkins
+
+  agente-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: agente-2
+    environment:
+      JENKINS_URL: "http://jenkins:8080/"
+      JENKINS_AGENT_NAME: "agente-2"
+      JENKINS_SECRET: "6dfe6bf1bad0df565ed9f097207f3e44363ccd02ac1defba8099b3e97fd3dcbf"
+      JENKINS_AGENT_WORKDIR: "/home/jenkins/agent"
+      JENKINS_WEB_SOCKET: "true"
+    depends_on:
+      - jenkins
+
 volumes:
   jenkins_home:
