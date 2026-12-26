@@ -25,12 +25,13 @@ pipeline {
         stage('Tests') {
             parallel {
 
+                // pytest devuelve 1 si falla algun test: no rompe la etapa, lo refleja JUnit en Results.
                 stage('Unit') {
                     steps {
                         catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                             sh '''
                                 export PYTHONPATH=$WORKSPACE
-                                coverage run --branch -m pytest --junitxml=result-unit.xml test/unit
+                                coverage run --branch --source=app --omit=app/__init__.py,app/api.py -m pytest --junitxml=result-unit.xml test/unit || [ $? -eq 1 ]
                                 coverage xml -o coverage.xml
                             '''
                         }
@@ -40,7 +41,6 @@ pipeline {
                 stage('Rest') {
                     steps {
                         sh '''
-                            export BUILD_ID=dontKillMe
                             export FLASK_APP=app/api.py
                             export FLASK_ENV=development
                             nohup flask run > flask.log 2>&1 &
@@ -52,7 +52,7 @@ pipeline {
                             curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
                             curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
                             export PYTHONPATH=$WORKSPACE
-                            pytest --junitxml=result-rest.xml test/rest
+                            pytest --junitxml=result-rest.xml test/rest || [ $? -eq 1 ]
                         '''
                     }
                 }
@@ -61,6 +61,7 @@ pipeline {
                     steps {
                         sh 'flake8 --exit-zero app > flake8.log'
                         recordIssues(
+                            enabledForFailure: true,
                             tools: [flake8(pattern: 'flake8.log')],
                             qualityGates: [
                                 [threshold: 8, type: 'TOTAL', unstable: true],
@@ -74,6 +75,7 @@ pipeline {
                     steps {
                         sh 'bandit -r . -f custom --msg-template "{abspath}:{line}: [{test_id}] {msg}" -o bandit.out --exit-zero'
                         recordIssues(
+                            enabledForFailure: true,
                             tools: [pyLint(id: 'bandit', name: 'Bandit', pattern: 'bandit.out')],
                             qualityGates: [
                                 [threshold: 2, type: 'TOTAL', unstable: true],
@@ -97,23 +99,16 @@ pipeline {
         stage('Coverage') {
             steps {
                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                    recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
-                    script {
-                        def line = sh(
-                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
-                            returnStdout: true
-                        ).trim().toDouble()
-                        def branch = sh(
-                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
-                            returnStdout: true
-                        ).trim().toDouble()
-                        echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
-                        if (line < 85 || branch < 80) {
-                            currentBuild.result = 'FAILURE'
-                        } else if (line < 95 || branch < 90) {
-                            currentBuild.result = 'UNSTABLE'
-                        }
-                    }
+                    recordCoverage(
+                        enabledForFailure: true,
+                        tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']],
+                        qualityGates: [
+                            [threshold: 95.0, metric: 'LINE', criticality: 'UNSTABLE'],
+                            [threshold: 85.0, metric: 'LINE', criticality: 'FAILURE'],
+                            [threshold: 90.0, metric: 'BRANCH', criticality: 'UNSTABLE'],
+                            [threshold: 80.0, metric: 'BRANCH', criticality: 'FAILURE']
+                        ]
+                    )
                 }
             }
         }

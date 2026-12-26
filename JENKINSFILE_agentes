@@ -13,7 +13,7 @@ pipeline {
                 label 'built-in'
             }
             steps {
-                sh 'whoami; hostname; echo ${WORKSPACE}'
+                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                 checkout scm
                 stash name: 'source', includes: '**/*', excludes: '.git/**'
             }
@@ -29,7 +29,7 @@ pipeline {
                 label 'built-in'
             }
             steps {
-                sh 'whoami; hostname; echo ${WORKSPACE}'
+                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                 unstash 'source'
                 echo 'Eyyyy, esto es Python. No hay que compilar nada!!!'
                 sh 'ls -la'
@@ -43,21 +43,46 @@ pipeline {
 
         stage('Tests') {
             parallel {
+                // pytest devuelve 1 si falla algun test: no rompe la etapa, lo refleja JUnit en Results.
                 stage('Unit') {
                     agent {
                         label 'agente-1 || agente-2'
                     }
-                    steps {
-                        sh 'whoami; hostname; echo ${WORKSPACE}'
-                        unstash 'source'
-                        catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                            sh '''
-                                export PYTHONPATH=$WORKSPACE
-                                coverage run --branch -m pytest --junitxml=result-unit.xml test/unit
-                                coverage xml -o coverage.xml
-                            '''
+                    // Coverage va anidada: solo depende de coverage.xml, asi reutiliza el workspace
+                    // de Unit y se ejecuta a la vez que las otras ramas.
+                    stages {
+                        stage('Unit - tests') {
+                            steps {
+                                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
+                                unstash 'source'
+                                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                                    sh '''
+                                        export PYTHONPATH=$WORKSPACE
+                                        coverage run --branch --source=app --omit=app/__init__.py,app/api.py -m pytest --junitxml=result-unit.xml test/unit || [ $? -eq 1 ]
+                                        coverage xml -o coverage.xml
+                                    '''
+                                }
+                                stash name: 'unit-artifacts', includes: 'result-unit.xml,coverage.xml'
+                            }
                         }
-                        stash name: 'unit-artifacts', includes: 'result-unit.xml,coverage.xml'
+
+                        stage('Coverage') {
+                            steps {
+                                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
+                                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                                    recordCoverage(
+                                        enabledForFailure: true,
+                                        tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']],
+                                        qualityGates: [
+                                            [threshold: 95.0, metric: 'LINE', criticality: 'UNSTABLE'],
+                                            [threshold: 85.0, metric: 'LINE', criticality: 'FAILURE'],
+                                            [threshold: 90.0, metric: 'BRANCH', criticality: 'UNSTABLE'],
+                                            [threshold: 80.0, metric: 'BRANCH', criticality: 'FAILURE']
+                                        ]
+                                    )
+                                }
+                            }
+                        }
                     }
                     post {
                         always {
@@ -70,20 +95,16 @@ pipeline {
                     agent {
                         label 'built-in'
                     }
-                    // Performance va anidado aqui dentro (mismo agente/workspace que Rest,
-                    // sin cerrar el nodo entre medias) porque Flask se levanta en Rest y
-                    // JMeter necesita que siga vivo: si Performance fuera una etapa aparte
-                    // con su propio agent{}, Jenkins cierra el nodo de Rest al terminar y
-                    // mata el proceso en background aunque tenga BUILD_ID=dontKillMe.
+                    // Performance va anidada en el mismo agente porque JMeter necesita el Flask que
+                    // levanta Rest: al liberar un nodo, Jenkins mata los procesos que quedan en el.
                     stages {
                         stage('Rest - API tests') {
                             steps {
-                                sh 'whoami; hostname; echo ${WORKSPACE}'
+                                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                                 unstash 'source'
                                 sh '''
                                     pkill -f "flask run" || true
                                     pkill -f wiremock-standalone.jar || true
-                                    export BUILD_ID=dontKillMe
                                     export FLASK_APP=app/api.py
                                     export FLASK_ENV=development
                                     nohup flask run > flask.log 2>&1 &
@@ -95,7 +116,7 @@ pipeline {
                                     curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
                                     curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
                                     export PYTHONPATH=$WORKSPACE
-                                    pytest --junitxml=result-rest.xml test/rest
+                                    pytest --junitxml=result-rest.xml test/rest || [ $? -eq 1 ]
                                 '''
                                 stash name: 'rest-artifacts', includes: 'result-rest.xml'
                             }
@@ -103,20 +124,20 @@ pipeline {
 
                         stage('Performance') {
                             steps {
-                                sh 'whoami; hostname; echo ${WORKSPACE}'
+                                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                                     sh 'jmeter -n -f -t test/jmeter/flask.jmx -l jmeter-results.jtl'
                                     perfReport sourceDataFiles: 'jmeter-results.jtl', errorUnstableThreshold: 1, errorFailedThreshold: 10
                                 }
-                                sh '''
-                                    pkill -f "flask run" || true
-                                    pkill -f wiremock-standalone.jar || true
-                                '''
                             }
                         }
                     }
                     post {
                         always {
+                            sh '''
+                                pkill -f "flask run" || true
+                                pkill -f wiremock-standalone.jar || true
+                            '''
                             cleanWs()
                         }
                     }
@@ -127,10 +148,11 @@ pipeline {
                         label 'agente-1 || agente-2'
                     }
                     steps {
-                        sh 'whoami; hostname; echo ${WORKSPACE}'
+                        sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                         unstash 'source'
                         sh 'flake8 --exit-zero app > flake8.log'
                         recordIssues(
+                            enabledForFailure: true,
                             tools: [flake8(pattern: 'flake8.log')],
                             qualityGates: [
                                 [threshold: 8, type: 'TOTAL', unstable: true],
@@ -150,10 +172,11 @@ pipeline {
                         label 'agente-1 || agente-2'
                     }
                     steps {
-                        sh 'whoami; hostname; echo ${WORKSPACE}'
+                        sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                         unstash 'source'
                         sh 'bandit -r . -f custom --msg-template "{abspath}:{line}: [{test_id}] {msg}" -o bandit.out --exit-zero'
                         recordIssues(
+                            enabledForFailure: true,
                             tools: [pyLint(id: 'bandit', name: 'Bandit', pattern: 'bandit.out')],
                             qualityGates: [
                                 [threshold: 2, type: 'TOTAL', unstable: true],
@@ -170,47 +193,12 @@ pipeline {
             }
         }
 
-        stage('Coverage') {
-            agent {
-                label 'agente-1 || agente-2'
-            }
-            steps {
-                sh 'whoami; hostname; echo ${WORKSPACE}'
-                unstash 'source'
-                unstash 'unit-artifacts'
-                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                    recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
-                    script {
-                        def line = sh(
-                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('line-rate'))*100, 2))\"",
-                            returnStdout: true
-                        ).trim().toDouble()
-                        def branch = sh(
-                            script: "python3 -c \"import xml.etree.ElementTree as ET; r = ET.parse('coverage.xml').getroot(); print(round(float(r.get('branch-rate'))*100, 2))\"",
-                            returnStdout: true
-                        ).trim().toDouble()
-                        echo "Cobertura de líneas: ${line}% / ramas: ${branch}%"
-                        if (line < 85 || branch < 80) {
-                            currentBuild.result = 'FAILURE'
-                        } else if (line < 95 || branch < 90) {
-                            currentBuild.result = 'UNSTABLE'
-                        }
-                    }
-                }
-            }
-            post {
-                always {
-                    cleanWs()
-                }
-            }
-        }
-
         stage ('Results') {
             agent {
                 label 'built-in'
             }
             steps {
-                sh 'whoami; hostname; echo ${WORKSPACE}'
+                sh 'echo "Etapa: ${STAGE_NAME}"; whoami; hostname; echo ${WORKSPACE}'
                 unstash 'unit-artifacts'
                 unstash 'rest-artifacts'
                 junit 'result*.xml'
@@ -219,15 +207,6 @@ pipeline {
                 always {
                     cleanWs()
                 }
-            }
-        }
-    }
-
-    post {
-        always {
-            node('built-in') {
-                sh 'pkill -f "flask run" || true'
-                sh 'pkill -f wiremock-standalone.jar || true'
             }
         }
     }

@@ -5,3 +5,5 @@ junit
 cobertura
 warnings-ng
 performance
+coverage
+ws-cleanup

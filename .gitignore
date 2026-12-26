@@ -4,3 +4,5 @@ __pycache__
 
 agente-1/
 agente-2/
+
+.env
