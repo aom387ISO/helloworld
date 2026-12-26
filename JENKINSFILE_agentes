@@ -38,6 +38,7 @@ pipeline {
                                 coverage xml -o coverage.xml
                             '''
                         }
+                        stash name: 'unit-artifacts', includes: 'result-unit.xml,coverage.xml'
                     }
                 }
                 // Rest (y Performance) deben ir en agent { label 'built-in' } porque Flask, WireMock y JMeter solo están instalados dentro del contenedor Docker del principal.
@@ -62,6 +63,7 @@ pipeline {
                             export PYTHONPATH=$WORKSPACE
                             pytest --junitxml=result-rest.xml test/rest
                         '''
+                        stash name: 'rest-artifacts', includes: 'result-rest.xml'
                     }
                 }
 
@@ -119,6 +121,7 @@ PY
                                 currentBuild.result = 'UNSTABLE'
                             }
                         }
+                        stash name: 'security-artifacts', includes: 'result-security.xml'
                     }
                 }
             }
@@ -126,10 +129,11 @@ PY
 
         stage('Performance') {
             agent {
-                label 'agente-1 || agente-2'
+                label 'built-in'
             }
 
             steps {
+                unstash 'source'
                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                     sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
                     perfReport sourceDataFiles: 'jmeter-results.jtl'
@@ -142,8 +146,7 @@ PY
                 label 'agente-1 || agente-2'
             }
             steps {
-                unstash 'source'
-                sh 'ls -la'
+                unstash 'unit-artifacts'
                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                     recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
                     script {
@@ -167,7 +170,13 @@ PY
         }
 
         stage ('Results') {
+            agent {
+                label 'built-in'
+            }
             steps {
+                unstash 'unit-artifacts'
+                unstash 'rest-artifacts'
+                unstash 'security-artifacts'
                 junit 'result*.xml'
             }
         }
