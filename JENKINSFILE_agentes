@@ -46,26 +46,48 @@ pipeline {
                     agent {
                         label 'built-in'
                     }
-                    steps {
-                        unstash 'source'
-                        sh '''
-                            pkill -f "flask run" || true
-                            pkill -f wiremock-standalone.jar || true
-                            export BUILD_ID=dontKillMe
-                            export FLASK_APP=app/api.py
-                            export FLASK_ENV=development
-                            nohup flask run > flask.log 2>&1 &
-                            nohup java -jar /opt/wiremock/wiremock-standalone.jar --port 9090 --root-dir test/wiremock > wiremock.log 2>&1 &
-                            for i in $(seq 1 20); do
-                                curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/mappings > /dev/null && break
-                                sleep 1
-                            done
-                            curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
-                            curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
-                            export PYTHONPATH=$WORKSPACE
-                            pytest --junitxml=result-rest.xml test/rest
-                        '''
-                        stash name: 'rest-artifacts', includes: 'result-rest.xml'
+                    // Performance va anidado aqui dentro (mismo agente/workspace que Rest,
+                    // sin cerrar el nodo entre medias) porque Flask se levanta en Rest y
+                    // JMeter necesita que siga vivo: si Performance fuera una etapa aparte
+                    // con su propio agent{}, Jenkins cierra el nodo de Rest al terminar y
+                    // mata el proceso en background aunque tenga BUILD_ID=dontKillMe.
+                    stages {
+                        stage('Rest - API tests') {
+                            steps {
+                                unstash 'source'
+                                sh '''
+                                    pkill -f "flask run" || true
+                                    pkill -f wiremock-standalone.jar || true
+                                    export BUILD_ID=dontKillMe
+                                    export FLASK_APP=app/api.py
+                                    export FLASK_ENV=development
+                                    nohup flask run > flask.log 2>&1 &
+                                    nohup java -jar /opt/wiremock/wiremock-standalone.jar --port 9090 --root-dir test/wiremock > wiremock.log 2>&1 &
+                                    for i in $(seq 1 20); do
+                                        curl -sf http://localhost:5000/ > /dev/null && curl -sf http://localhost:9090/__admin/mappings > /dev/null && break
+                                        sleep 1
+                                    done
+                                    curl -sf http://localhost:5000/ > /dev/null || { echo "ERROR: Flask no respondio tras 20s"; exit 1; }
+                                    curl -sf http://localhost:9090/__admin/mappings > /dev/null || { echo "ERROR: WireMock no respondio tras 20s"; exit 1; }
+                                    export PYTHONPATH=$WORKSPACE
+                                    pytest --junitxml=result-rest.xml test/rest
+                                '''
+                                stash name: 'rest-artifacts', includes: 'result-rest.xml'
+                            }
+                        }
+
+                        stage('Performance') {
+                            steps {
+                                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                                    sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
+                                    perfReport sourceDataFiles: 'jmeter-results.jtl'
+                                }
+                                sh '''
+                                    pkill -f "flask run" || true
+                                    pkill -f wiremock-standalone.jar || true
+                                '''
+                            }
+                        }
                     }
                 }
 
@@ -125,20 +147,6 @@ PY
                         }
                         stash name: 'security-artifacts', includes: 'result-security.xml'
                     }
-                }
-            }
-        }
-
-        stage('Performance') {
-            agent {
-                label 'built-in'
-            }
-
-            steps {
-                unstash 'source'
-                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                    sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
-                    perfReport sourceDataFiles: 'jmeter-results.jtl'
                 }
             }
         }
