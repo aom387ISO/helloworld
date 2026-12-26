@@ -1,5 +1,5 @@
 pipeline {
-    agent any
+    agent none
 
     options {
         skipDefaultCheckout()
@@ -9,17 +9,35 @@ pipeline {
 
     stages {
         stage('Get Code') {
+            agent {
+                label 'built-in'
+            }
             steps {
+                sh 'whoami; hostname; echo ${WORKSPACE}'
                 checkout scm
                 stash name: 'source', includes: '**/*', excludes: '.git/**'
+            }
+            post {
+                always {
+                    cleanWs()
+                }
             }
         }
 
         stage('Build') {
+            agent {
+                label 'built-in'
+            }
             steps {
+                sh 'whoami; hostname; echo ${WORKSPACE}'
+                unstash 'source'
                 echo 'Eyyyy, esto es Python. No hay que compilar nada!!!'
-                echo "${WORKSPACE}"
                 sh 'ls -la'
+            }
+            post {
+                always {
+                    cleanWs()
+                }
             }
         }
 
@@ -30,6 +48,7 @@ pipeline {
                         label 'agente-1 || agente-2'
                     }
                     steps {
+                        sh 'whoami; hostname; echo ${WORKSPACE}'
                         unstash 'source'
                         catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                             sh '''
@@ -39,6 +58,11 @@ pipeline {
                             '''
                         }
                         stash name: 'unit-artifacts', includes: 'result-unit.xml,coverage.xml'
+                    }
+                    post {
+                        always {
+                            cleanWs()
+                        }
                     }
                 }
                 // Rest (y Performance) deben ir en agent { label 'built-in' } porque Flask, WireMock y JMeter solo están instalados dentro del contenedor Docker del principal.
@@ -54,6 +78,7 @@ pipeline {
                     stages {
                         stage('Rest - API tests') {
                             steps {
+                                sh 'whoami; hostname; echo ${WORKSPACE}'
                                 unstash 'source'
                                 sh '''
                                     pkill -f "flask run" || true
@@ -78,6 +103,7 @@ pipeline {
 
                         stage('Performance') {
                             steps {
+                                sh 'whoami; hostname; echo ${WORKSPACE}'
                                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                                     sh 'jmeter -n -f -t test/jmeter/flask.jmx -l jmeter-results.jtl'
                                     perfReport sourceDataFiles: 'jmeter-results.jtl', errorUnstableThreshold: 1, errorFailedThreshold: 10
@@ -89,6 +115,11 @@ pipeline {
                             }
                         }
                     }
+                    post {
+                        always {
+                            cleanWs()
+                        }
+                    }
                 }
 
                 stage('Static') {
@@ -96,6 +127,7 @@ pipeline {
                         label 'agente-1 || agente-2'
                     }
                     steps {
+                        sh 'whoami; hostname; echo ${WORKSPACE}'
                         unstash 'source'
                         sh 'flake8 --exit-zero app > flake8.log'
                         recordIssues(
@@ -106,6 +138,11 @@ pipeline {
                             ]
                         )
                     }
+                    post {
+                        always {
+                            cleanWs()
+                        }
+                    }
                 }
 
                 stage('Security Test') {
@@ -113,6 +150,7 @@ pipeline {
                         label 'agente-1 || agente-2'
                     }
                     steps {
+                        sh 'whoami; hostname; echo ${WORKSPACE}'
                         unstash 'source'
                         sh '''
                             bandit -r app -f json -o bandit.json --exit-zero
@@ -147,6 +185,11 @@ PY
                         }
                         stash name: 'security-artifacts', includes: 'result-security.xml'
                     }
+                    post {
+                        always {
+                            cleanWs()
+                        }
+                    }
                 }
             }
         }
@@ -156,6 +199,8 @@ PY
                 label 'agente-1 || agente-2'
             }
             steps {
+                sh 'whoami; hostname; echo ${WORKSPACE}'
+                unstash 'source'
                 unstash 'unit-artifacts'
                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                     recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'coverage.xml']])
@@ -177,6 +222,11 @@ PY
                     }
                 }
             }
+            post {
+                always {
+                    cleanWs()
+                }
+            }
         }
 
         stage ('Results') {
@@ -184,10 +234,16 @@ PY
                 label 'built-in'
             }
             steps {
+                sh 'whoami; hostname; echo ${WORKSPACE}'
                 unstash 'unit-artifacts'
                 unstash 'rest-artifacts'
                 unstash 'security-artifacts'
                 junit 'result*.xml'
+            }
+            post {
+                always {
+                    cleanWs()
+                }
             }
         }
     }
