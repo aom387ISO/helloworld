@@ -49,6 +49,8 @@ pipeline {
                     steps {
                         unstash 'source'
                         sh '''
+                            pkill -f "flask run" || true
+                            pkill -f wiremock-standalone.jar || true
                             export BUILD_ID=dontKillMe
                             export FLASK_APP=app/api.py
                             export FLASK_ENV=development
@@ -184,8 +186,10 @@ PY
 
     post {
         always {
-            sh 'pkill -f "flask run" || true'
-            sh 'pkill -f wiremock-standalone.jar || true'
+            node('built-in') {
+                sh 'pkill -f "flask run" || true'
+                sh 'pkill -f wiremock-standalone.jar || true'
+            }
         }
     }
 }
