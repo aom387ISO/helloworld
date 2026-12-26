@@ -80,7 +80,7 @@ pipeline {
                             steps {
                                 catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                                     sh 'jmeter -n -t test/jmeter/flask.jmx -l jmeter-results.jtl'
-                                    perfReport sourceDataFiles: 'jmeter-results.jtl'
+                                    perfReport sourceDataFiles: 'jmeter-results.jtl', errorUnstableThreshold: 1, errorFailedThreshold: 10
                                 }
                                 sh '''
                                     pkill -f "flask run" || true
